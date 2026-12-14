@@ -1,0 +1,9 @@
+dbs:
+  - path: ${DB_PATH}
+    replicas:
+      - type: s3
+        bucket: ${BUCKET}
+        path: civicvoice
+        endpoint: ${ENDPOINT}
+        region: ${REGION}
+        force-path-style: true
