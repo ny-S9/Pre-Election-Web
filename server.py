@@ -322,11 +322,16 @@ def api_candidates(c):
     rows = c.execute("SELECT cd.*, k.name kn, w.name wn FROM candidates cd LEFT JOIN constituencies k ON k.id=cd.constituency_id "
                      "LEFT JOIN wards w ON w.id=cd.ward_id WHERE cd.is_demo=0 ORDER BY CASE cd.position WHEN 'governor' THEN 1 WHEN 'senator' THEN 2 WHEN 'woman_rep' THEN 3 WHEN 'mp' THEN 4 ELSE 5 END, cd.name COLLATE NOCASE").fetchall()
     return [{"id": r["id"], "name": r["name"], "party": r["party"], "position": r["position"], "label": POS_LABEL[r["position"]],
-             "area": r["wn"] or r["kn"] or "Murang'a County", "bio": r["bio"] or "", "manifesto": r["manifesto"] or "", "photo": r["photo"] or "", "party_logo": r["party_logo"] or "", "featured": 1 if r["featured"] is None else r["featured"]} for r in rows]
+             "area": r["wn"] or r["kn"] or "Murang'a County", "bio": r["bio"] or "", "manifesto": r["manifesto"] or "", "photo": f"/api/photo/{r['id']}?v={len(r['photo'])}" if r["photo"] else "", "party_logo": f"/api/logo/{r['id']}?v={len(r['party_logo'])}" if r["party_logo"] else "", "featured": 1 if r["featured"] is None else r["featured"]} for r in rows]
 
 
 def save_profile(c, cid, b):
     ph = str(b.get("photo") or "")
+    cur = c.execute("SELECT photo, party_logo FROM candidates WHERE id=?", (cid,)).fetchone()
+    if ph.startswith("/api/photo/"):
+        ph = (cur["photo"] if cur else "") or ""
+    if str(b.get("party_logo") or "").startswith("/api/logo/"):
+        b = dict(b, party_logo=(cur["party_logo"] if cur else "") or "")
     if ph and not (ph.startswith("data:image/") and len(ph) < 200000):
         raise ApiError(400, "Photo must be a small image")
     pl = str(b.get("party_logo") or "")
@@ -934,10 +939,16 @@ class Handler(BaseHTTPRequestHandler):
     def send_bytes(self, code, data, ctype, extra=None):
         if isinstance(data, str):
             data = data.encode("utf-8")
+        extra = dict(extra or {})
+        if len(data) > 1200 and ("text/" in ctype or "json" in ctype or "javascript" in ctype or "svg" in ctype) and "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            import gzip
+            data = gzip.compress(data, 6)
+            extra["Content-Encoding"] = "gzip"
+            extra["Vary"] = "Accept-Encoding"
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", extra.pop("Cache-Control", "no-store"))
         self.send_header("X-Content-Type-Options", "nosniff")
         for k, v in (extra or {}).items():
             self.send_header(k, v)
@@ -1002,11 +1013,19 @@ class Handler(BaseHTTPRequestHandler):
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
             ctype += "; charset=utf-8"
         with open(full, "rb") as f:
-            self.send_bytes(200, f.read(), ctype)
+            self.send_bytes(200, f.read(), ctype, {"Cache-Control": "no-cache" if full.endswith(".html") else "public, max-age=300"})
 
     def api(self, method, path, q):
         with closing(get_db()) as c:
             if method == "GET":
+                if path.startswith("/api/photo/") or path.startswith("/api/logo/"):
+                    col = "photo" if "/photo/" in path else "party_logo"
+                    r = c.execute(f"SELECT {col} d FROM candidates WHERE id=?", (int(path.rsplit("/", 1)[1]),)).fetchone()
+                    d = (r["d"] if r else "") or ""
+                    if not d.startswith("data:image/"):
+                        raise ApiError(404, "Not found")
+                    import base64
+                    return self.send_bytes(200, base64.b64decode(d.split(",", 1)[1]), d[5:].split(";")[0], {"Cache-Control": "public, max-age=604800"})
                 if path == "/api/geo":
                     return self.jsend(api_geo(c))
                 if path == "/api/ballot":
