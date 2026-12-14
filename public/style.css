@@ -398,3 +398,28 @@ body.admin .tab{text-align:left;width:100%}
 .toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
 details>summary{cursor:pointer;list-style:none}details>summary input{margin-right:6px}
 .ghead{margin:26px 0 8px;padding-bottom:6px;border-bottom:3px solid #0b5d46;color:#111}
+
+/* ===== PHONE FRIENDLY ===== */
+html,body{max-width:100%;overflow-x:hidden}
+img,svg{max-width:100%}
+@media(max-width:760px){
+  .hero{grid-template-columns:1fr!important;padding:22px 18px!important;gap:18px}
+  .hero h1{font-size:clamp(1.7rem,8vw,2.4rem)}
+  .hero .cta{display:flex;flex-wrap:wrap;gap:10px}
+  .sl{width:100%;max-width:100%;overflow:hidden;justify-self:stretch}
+  .stage{height:300px}
+  .sq{width:176px!important;height:250px!important;margin-left:-88px!important}
+  .sq.prev{transform:translateX(-112px) scale(.8)!important}.sq.next{transform:translateX(112px) scale(.8)!important}
+  .sq .tag b{font-size:.92rem}.sq .tag small{font-size:.7rem}
+  .cgrid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  .cw{grid-template-columns:1fr}.vbars{height:190px}
+  .prof{grid-template-columns:1fr}
+  .tiles,.races{grid-template-columns:1fr 1fr}
+  .tw{overflow-x:auto}
+  .dark .leader{flex-direction:column;align-items:flex-start}
+  .face.hdr{width:100%;height:auto;aspect-ratio:1/1;max-width:300px}
+  .toolbar .btn{flex:1 1 45%}
+  h1{font-size:1.8rem}
+  .nr2 img{width:88px;height:80px}
+}
+@media(max-width:420px){.tiles,.races{grid-template-columns:1fr}}
