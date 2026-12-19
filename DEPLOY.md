@@ -26,3 +26,17 @@ Your information is in `murangapoll.db` in your old folder. Code and data are se
 3. For hosting: copy `murangapoll.db` into this project folder and rename the copy to `seed.db`.
    On the first deploy the host starts from seed.db, and from then on the storage bucket keeps your data up to date.
 4. Keep the GitHub repository PRIVATE (seed.db contains your data and access codes). After the first successful deploy you may delete seed.db from the repository; the bucket already holds your data.
+
+## Hosting anywhere (WSGI)
+`wsgi.py` lets any WSGI host run CivicVoice (PythonAnywhere, cPanel "Setup Python App", gunicorn, uWSGI, Apache mod_wsgi).
+- gunicorn / VPS:  `pip install -r requirements.txt` then `gunicorn wsgi:application --threads 8 --timeout 60 --bind 0.0.0.0:8000`
+- PythonAnywhere / cPanel: point the WSGI file to `wsgi.py` (the callable is `application`). Set ADMIN_PASSWORD and POLL_SALT as environment variables.
+- Docker (Render etc.): the Dockerfile in this folder already works as is.
+Whichever host you use, keep `murangapoll.db` on a disk that is not wiped (or use the bucket backup above).
+
+## Election day, step by step
+1. Admin > Stations & wards: check the constituencies, wards and polling stations. To load the official IEBC list, use Polling stations > Import with one line per station: `Constituency | Ward | Station`.
+2. Admin > Polling agents: pick the station, create a code (or "codes for every station in this ward"), and give each agent their code.
+3. Agent: tap the round CivicVoice logo at the top, sign in with the code, choose the position, enter the votes and submit.
+4. Admin > Election results: see every return, verify it (locks it) or reopen it for correction.
+5. Candidates: sign in, then "Election results" shows the race standing, ward by ward and station by station. It refreshes by itself.

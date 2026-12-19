@@ -56,9 +56,10 @@ const mini = p => h('span', { class: 'mini' }, h('i', { style: `width:${Math.min
 const statCard = (v, l) => h('div', { class: 'card stat' }, h('b', null, v), h('span', null, l));
 
 /* ---------------------------------------------------------------- router */
-const routes = { '': pageHome, home: pageHome, vote: pageVote, results: pageResults, candidate: pageCandidate, admin: pageAdmin, guide: pageGuide, candidates: pageCandidates, about: pageAbout, privacy: pagePrivacy, terms: pageTerms, profile: pageProfile, report: pageReport };
+const routes = { '': pageHome, home: pageHome, vote: pageVote, results: pageResults, candidate: pageCandidate, admin: pageAdmin, guide: pageGuide, agent: pageAgent, myresults: pageMyResults, candidates: pageCandidates, about: pageAbout, privacy: pagePrivacy, terms: pageTerms, profile: pageProfile, report: pageReport };
 async function route() {
-  document.body.classList.toggle('staff', /#\/(admin|candidate|profile)(\?|\/|$)/.test(location.hash));
+  document.body.classList.toggle('staff', /#\/(admin|candidate|profile|agent|myresults)(\?|\/|$)/.test(location.hash));
+  document.body.classList.toggle('cand', !!sessionStorage.getItem('ctoken') && /#\/(candidate|profile|myresults)(\?|\/|$)/.test(location.hash));
   document.body.classList.toggle('admin', /#\/admin/.test(location.hash));
   if (/#\/results/.test(location.hash) && !Object.keys(sessionStorage).some(k => /tok/i.test(k))) { location.hash = '#/'; return; }
   if (cleanup) { cleanup(); cleanup = null; }
@@ -391,9 +392,10 @@ async function candDash(d) {
 
   const mine = (await cands()).find(x => x.id === c.id) || c;
   mount(
+    candNav('#/candidate'),
     h('div', { class: 'card dark', style: 'padding:26px' },
       h('div', { class: 'leader' }, mine.photo ? face(mine, 'hdr') : null, h('div', null, h('h1', { style: 'font-size:1.8rem;margin:0' }, c.name, ' ', demoTag(c.is_demo)), h('div', { class: 'psub' }, mine.party_logo ? h('img', { src: mine.party_logo, alt: '' }) : null, h('span', null, `${c.party || 'Independent'} · ${c.position_label} · ${d.area.name}`))),
-        h('div', { style: 'margin-left:auto;display:flex;gap:8px;flex-wrap:wrap' }, h('a', { class: 'btn sm', href: '#/profile' }, 'Edit my profile'), h('button', { class: 'btn sm ghost', onclick: () => print() }, 'Print'),
+        h('div', { style: 'margin-left:auto;display:flex;gap:8px;flex-wrap:wrap' }, h('a', { class: 'btn sm', href: '#/myresults' }, 'Election results'), h('a', { class: 'btn sm', href: '#/profile' }, 'Edit my profile'), h('button', { class: 'btn sm ghost', onclick: () => print() }, 'Print'),
           h('button', { class: 'btn sm red', onclick: () => { sessionStorage.removeItem('ctoken'); candLogin(); } }, 'Log out'))),
       h('h2', { style: 'margin:18px 0 0;color:' + (leading ? '#7ddc7d' : '#ff8d8d') }, headline)),
     h('div', { class: 'grid g4', style: 'margin-top:14px' },
@@ -438,11 +440,12 @@ function adminLogin() {
 }
 
 async function adminHome(tab) {
-  const tok = sessionStorage.getItem('atoken');
+  const tok = sessionStorage.getItem('atoken'), keep = (document.querySelector('.tabs') || {}).scrollTop || 0;
+  window.ADMTAB = tab || 'overview';
   const A = (path, o = {}) => api(path, { ...o, token: tok });
   const g = (GEO = null, await geo());
   const me = await A('/api/admin/account');
-  const tabs = h('div', { class: 'tabs' }, h('div', { class: 'who' }, '👤 ' + me.name), [['overview', 'Overview'], ['candidates', 'Candidates'], ['slider', 'Home page slides'], ['profiles', 'Candidate profiles'], ['addstation', 'Add station'], ['opinions', 'Opinions'], ['questions', 'Questions'], ['guides', 'Voter guide'], ['about', 'About & contacts'], ['reports', 'Incident reports'], ['stations', 'Polling stations'], ['import', 'Bulk import'], ['account', 'My account']].map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => adminHome(k) }, (tab === k ? '● ' : '') + l)),
+  const tabs = h('div', { class: 'tabs' }, h('div', { class: 'who' }, '👤 ' + me.name), [['overview', 'Overview'], ['candidates', 'Candidates'], ['slider', 'Home page slides'], ['profiles', 'Candidate profiles'], ['addstation', 'Add station'], ['opinions', 'Opinions'], ['questions', 'Questions'], ['guides', 'Voter guide'], ['about', 'About & contacts'], ['reports', 'Incident reports'], ['stations', 'Polling stations'], ['import', 'Bulk import'], ['agents', 'Polling agents'], ['election', 'Election results'], ['geo', 'Stations & wards'], ['account', 'My account']].map(([k, l]) => h('button', { class: 'tab' + (tab === k ? ' on' : ''), onclick: () => { adminHome(k); window.scrollTo(0, 0); } }, (tab === k ? '● ' : '') + l)),
     h('button', { class: 'tab', onclick: () => { sessionStorage.removeItem('atoken'); adminLogin(); } }, 'Sign out'));
   const msg = h('div');
   const say = (t, bad) => msg.replaceChildren(h('div', { class: bad ? 'err' : 'ok' }, t));
@@ -530,7 +533,7 @@ async function adminHome(tab) {
     const csv = txt => { const rows = []; let r = [], f = '', q = false; for (let k = 0; k < txt.length; k++) { const ch = txt[k];
       if (q) { if (ch === '"' && txt[k + 1] === '"') { f += '"'; k++; } else if (ch === '"') q = false; else f += ch; } else if (ch === '"') q = true; else if (ch === ',') { r.push(f); f = ''; } else if (ch === '\n' || ch === '\r') { if (ch === '\r' && txt[k + 1] === '\n') k++; r.push(f); f = ''; if (r.some(x => x.trim())) rows.push(r); r = []; } else f += ch; }
       r.push(f); if (r.some(x => x.trim())) rows.push(r); return rows; };
-    const ta = h('textarea', { rows: 9, placeholder: 'name,party,position,constituency,ward,bio\nNdindi Nyoro,UDA,MP,Kiharu,,Incumbent MP\nJane Wanjiru,DCP,MCA,,Mbiri,' }), cf = h('input', { type: 'file', accept: '.csv,text/csv' }), out = h('div'), pf = h('input', { type: 'file', accept: 'image/*', multiple: true }), out2 = h('div');
+    const ta = h('textarea', { rows: 9, placeholder: 'name,party,position,constituency,ward,bio\nNdindi Nyoro,UDA,MP,Kiharu,,Incumbent MP\nJane Wanjiru,DCP,MCA,,Mbiri,' }), cf = h('input', { type: 'file', accept: '.csv,text/csv' }), out = h('div'), pf = h('input', { type: 'file', accept: 'image/*', multiple: true }), out2 = h('div'), lgf = h('input', { type: 'file', accept: 'image/*', multiple: true }), out3 = h('div');
     cf.addEventListener('change', async () => { if (cf.files[0]) ta.value = await cf.files[0].text(); });
     const tpl = 'data:text/csv;charset=utf-8,' + encodeURIComponent('name,party,position,constituency,ward,bio\nNdindi Nyoro,UDA,MP,Kiharu,,Incumbent MP\nJane Wanjiru,DCP,MCA,,Mbiri,\n');
     body = h('div', null, h('div', { class: 'card frm' }, h('h2', null, 'Step 1: import candidates from a spreadsheet'),
@@ -546,9 +549,65 @@ async function adminHome(tab) {
         h('button', { class: 'btn', onclick: async () => { CANDS = null; const all = await cands(), norm = t => t.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z]+/g, ' ').trim(); let ok = 0; const miss = [];
           for (const f of pf.files) { const c = all.find(x => norm(x.name) === norm(f.name)) || all.find(x => norm(f.name).includes(norm(x.name)) || norm(x.name).includes(norm(f.name)));
             if (!c) { miss.push(f.name); continue; } out2.replaceChildren(h('small', null, `Uploading ${ok + 1} of ${pf.files.length}…`));
-            const data = await new Promise(res => { const im = new Image(); im.onload = () => { const k = document.createElement('canvas'); k.width = k.height = 300; const m = Math.min(im.width, im.height); k.getContext('2d').drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, 300, 300); res(k.toDataURL('image/jpeg', .8)); }; im.onerror = () => res(null); im.src = URL.createObjectURL(f); });
+            const data = await new Promise(res => { const im = new Image(); im.onload = () => { const k = document.createElement('canvas'); k.width = k.height = 300; const m = Math.min(im.width, im.height); k.getContext('2d').drawImage(im, (im.width - m) / 2, (im.height - m) * 0.15, m, m, 0, 0, 300, 300); res(k.toDataURL('image/jpeg', .85)); }; im.onerror = () => res(null); im.src = URL.createObjectURL(f); });
             if (data) { try { await A('/api/admin/candidates/photo', { method: 'POST', body: { id: c.id, photo: data } }); ok++; } catch (e) { miss.push(f.name); } } else miss.push(f.name); }
-          CANDS = null; out2.replaceChildren(h('div', { class: 'ok' }, `Done ✓ ${ok} photo(s) added.`), ...miss.map(m => h('div', { class: 'err' }, `No match for ${m}`))); } }, 'Upload photos'), out2));
+          CANDS = null; out2.replaceChildren(h('div', { class: 'ok' }, `Done ✓ ${ok} photo(s) added.`), ...miss.map(m => h('div', { class: 'err' }, `No match for ${m}`))); } }, 'Upload photos'), out2),
+      h('div', { class: 'card frm' }, h('h2', null, 'Step 3: add party logos at once'), h('p', { class: 'muted' }, 'Name each logo file after the party, for example "dcp.png" or "uda.jpg". Each logo is placed on every candidate of that party.'), lgf, h('p'),
+        h('button', { class: 'btn', onclick: async () => { CANDS = null; const all = await cands(), parties = [...new Set(all.map(c => c.party).filter(Boolean))], norm = t => t.toLowerCase().replace(/\.[a-z0-9]+$/, '').replace(/[^a-z0-9]+/g, ' ').trim(); let ok = 0, nc = 0; const miss = [];
+          for (const f of lgf.files) { const p = parties.find(x => norm(x) === norm(f.name)) || parties.find(x => norm(f.name).includes(norm(x)) || norm(x).includes(norm(f.name))); if (!p) { miss.push(f.name); continue; }
+            const d = await new Promise(res => { const im = new Image(); im.onload = () => { const r = Math.min(1, 220 / Math.max(im.width, im.height)), k = document.createElement('canvas'); k.width = im.width * r; k.height = im.height * r; k.getContext('2d').drawImage(im, 0, 0, k.width, k.height); res(k.toDataURL('image/png')); }; im.onerror = () => res(null); im.src = URL.createObjectURL(f); });
+            if (d) { const r = await A('/api/admin/candidates/logo', { method: 'POST', body: { party: p, logo: d } }); ok++; nc += r.count; } }
+          CANDS = null; out3.replaceChildren(h('div', { class: 'ok' }, `Done ✓ ${ok} logo(s) placed on ${nc} candidate(s).`), ...miss.map(m => h('div', { class: 'err' }, `No party matches ${m}`))); } }, 'Upload logos'), out3));
+  } else if (tab === 'agents') {
+    const geo = await A('/api/admin/geo'), ags = await A('/api/admin/agents'), msg = h('div');
+    const kS = h('select'), wS = h('select'), sS = h('select'), nm = h('input', { placeholder: 'Agent name (optional)' }), cd = h('input', { placeholder: 'Code (leave blank for a random one)', maxlength: 30 });
+    const K = () => geo.constituencies.find(k => k.id == kS.value), W = () => ((K() || {}).wards || []).find(w => w.id == wS.value);
+    const fillS = () => sS.replaceChildren(...(((W() || {}).stations) || []).map(s => h('option', { value: s.id }, s.name)));
+    const fillW = () => { wS.replaceChildren(...(((K() || {}).wards) || []).map(w => h('option', { value: w.id }, w.name))); fillS(); };
+    kS.replaceChildren(...geo.constituencies.map(k => h('option', { value: k.id }, k.name))); kS.onchange = fillW; wS.onchange = fillS; fillW();
+    const cnt = h('b', null, '0 selected'), picked = () => [...document.querySelectorAll('.asel:checked')].map(x => +x.dataset.i), upd = () => { cnt.textContent = picked().length + ' selected'; };
+    const tbody = h('tbody'), table = h('table', null, h('thead', null, h('tr', null, ['', 'Constituency', 'Ward', 'Station', 'Agent', 'Code'].map(x => h('th', null, x)))), tbody);
+    const flt = h('input', { placeholder: 'Search station, ward or code…', style: 'max-width:240px', oninput: () => paint() }), selAll = h('input', { type: 'checkbox', onchange: e => { document.querySelectorAll('.asel').forEach(x => { x.checked = e.target.checked; }); upd(); } });
+    const shown = () => ags.filter(a => !flt.value || [a.cons, a.ward, a.station, a.name, a.code].join(' ').toLowerCase().includes(flt.value.toLowerCase()));
+    const paint = () => { tbody.replaceChildren(...shown().map(a => { const b = h('input', { type: 'checkbox', class: 'asel', onchange: upd }); b.dataset.i = a.id; return h('tr', null, h('td', null, b), [a.cons, a.ward, a.station, a.name].map(x => h('td', null, x || '')), h('td', null, h('b', { class: 'pin' }, a.code))); })); selAll.checked = false; upd(); };
+    paint();
+    body = h('div', null, h('div', { class: 'card frm' }, h('h2', null, 'Give a polling agent a code'), h('p', { class: 'muted' }, 'Pick the station the agent is placed at. The agent signs in with the code and can only enter results for that station.'),
+      h('label', null, 'Constituency'), kS, h('label', null, 'Ward'), wS, h('label', null, 'Polling station'), sS, nm, cd, h('p'),
+      h('button', { class: 'btn', onclick: async () => { try { const r = await A('/api/admin/agents/create', { method: 'POST', body: { station_id: +sS.value, name: nm.value, code: cd.value } }); alert('Agent code: ' + r.code); adminHome('agents'); } catch (e) { msg.replaceChildren(errBox(e)); } } }, 'Create agent code'),
+      h('button', { class: 'btn ghost', style: 'margin-left:8px', onclick: async () => { const w = W(); if (!w || !confirm(`Create a random code for each of the ${w.stations.length} stations in ${w.name}?`)) return; for (const s of w.stations) { if (!ags.find(a => a.station_id === s.id)) await A('/api/admin/agents/create', { method: 'POST', body: { station_id: s.id } }); } adminHome('agents'); } }, 'Codes for every station in this ward'), msg),
+      h('h2', null, `Agent codes (${ags.length})`),
+      h('div', { class: 'toolbar gtool' }, cnt, flt,
+        h('label', { class: 'check' }, selAll, ' Select all shown'),
+        h('button', { class: 'btn sm', onclick: async () => { if (!confirm('Create a code for every station that has none yet?')) return; const r = await A('/api/admin/agents/bulk', { method: 'POST', body: {} }); alert(`Created ${r.created} code(s).`); adminHome('agents'); } }, 'Codes for ALL stations'),
+        h('button', { class: 'btn sm ghost', onclick: () => { const rows = shown(); const q = x => `"${String(x || '').replace(/"/g, '""')}"`; const csv = 'constituency,ward,station,agent,code\n' + rows.map(a => [a.cons, a.ward, a.station, a.name, a.code].map(q).join(',')).join('\n');
+          const l = document.createElement('a'); l.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8' })); l.download = 'agent-codes.csv'; l.click(); } }, '⬇ Download CSV'),
+        h('button', { class: 'btn sm ghost', onclick: () => { const w = window.open('', '_blank'); if (!w) return alert('Allow pop-ups to print'); w.document.write('<title>Agent code slips</title><style>body{font-family:Arial}.s{display:inline-block;width:46%;margin:1%;padding:12px;border:2px dashed #555;box-sizing:border-box}.c{font-size:28px;font-weight:bold;letter-spacing:3px}</style>' +
+          shown().map(a => `<div class="s"><b>${a.station}</b><br>${a.ward} · ${a.cons}<br>Agent: ${a.name || '........'}<br>Code: <span class="c">${a.code}</span><br><small>${location.origin}/#/agent</small></div>`).join('')); w.document.close(); w.print(); } }, '🖨️ Print slips'),
+        h('button', { class: 'btn red sm', onclick: async () => { const ids = picked(); if (!ids.length) return alert('Tick at least one code first'); if (!confirm(`Delete ${ids.length} code(s)? Those agents can no longer sign in.`)) return; await A('/api/admin/agents/delete-many', { method: 'POST', body: { ids } }); adminHome('agents'); } }, 'Delete selected'),
+        h('button', { class: 'btn red sm', onclick: async () => { if (prompt('This deletes EVERY agent code. Type DELETE to confirm.') !== 'DELETE') return; await A('/api/admin/agents/delete-many', { method: 'POST', body: { all: true } }); adminHome('agents'); } }, 'Delete ALL codes')),
+      h('div', { class: 'tw' }, table));
+  } else if (tab === 'election') {
+    const pos = window.ELPOS || 'governor', e = await A('/api/admin/election?position=' + pos), pct = e.stations ? Math.round(e.reporting * 100 / e.stations) : 0;
+    const sel = h('select', { onchange: ev => { window.ELPOS = ev.target.value; adminHome('election'); } }, POSN.map(([k, l]) => h('option', { value: k, selected: k === pos }, l)));
+    body = h('div', null, h('div', { class: 'sec' }, h('h2', null, 'Election results'), sel), h('div', { class: 'card' }, h('b', null, `${e.reporting} of ${e.stations} stations reporting · ${e.verified} verified`), h('div', { class: 'meter' }, h('i', { style: `width:${pct}%` }))),
+      h('div', { class: 'card' }, e.candidates.length ? e.candidates.map((c, k) => h('div', { class: 'rrow' }, h('b', null, `${k + 1}. ${c.name}`), h('small', null, c.party || ''), h('span', { class: 'bar' }, h('i', { style: `width:${c.pct}%` })), h('b', null, `${fmt(c.votes)} · ${c.pct.toFixed(1)}%`))) : 'No candidates in this position yet.'),
+      h('h3', null, 'Returns received'), h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['Ward', 'Station', 'Registered', 'Spoilt', 'Received', 'Status', ''].map(x => h('th', null, x)))),
+        h('tbody', null, e.returns.map(r => h('tr', null, [r.ward, r.station, r.registered, r.spoilt, r.updated_at, r.status].map(x => h('td', null, x == null ? '' : String(x))),
+          h('td', null, h('button', { class: 'btn sm ' + (r.status === 'verified' ? 'ghost' : ''), onclick: async () => { await A('/api/admin/returns/status', { method: 'POST', body: { station_id: r.station_id, position: r.position, status: r.status === 'verified' ? 'pending' : 'verified' } }); adminHome('election'); } }, r.status === 'verified' ? 'Reopen' : 'Verify'))))))));
+  } else if (tab === 'geo') {
+    const geo = await A('/api/admin/geo'), nW = geo.constituencies.reduce((t, k) => t + k.wards.length, 0), nS = geo.constituencies.reduce((t, k) => t + k.wards.reduce((u, w) => u + w.stations.length, 0), 0);
+    const picked = () => [...document.querySelectorAll('.gsel:checked')].map(x => ({ type: x.dataset.t, id: +x.dataset.i })), cnt = h('b', null, '0 selected'), upd = () => { cnt.textContent = picked().length + ' selected'; };
+    const chk = (t, i) => { const b = h('input', { type: 'checkbox', class: 'gsel', onchange: upd }); b.dataset.t = t; b.dataset.i = i; return b; };
+    const add = async (type, parent_id, label) => { const n = prompt('Name of the new ' + label); if (!n) return; try { await A('/api/admin/geo/add', { method: 'POST', body: { type, parent_id, name: n } }); adminHome('geo'); } catch (e) { alert(e.message); } };
+    body = h('div', null, h('div', { class: 'sec' }, h('h2', null, 'Constituencies, wards and polling stations')),
+      h('p', { class: 'muted' }, `${geo.constituencies.length} constituencies · ${nW} wards · ${nS} polling stations, all in A to Z order. Tick what you want to remove, then press the red button. To load the IEBC list in one go use Polling stations → Import (Constituency | Ward | Station).`),
+      h('div', { class: 'toolbar gtool' }, cnt, h('button', { class: 'btn sm', onclick: () => add('constituency', null, 'constituency') }, '+ Constituency'), h('button', { class: 'btn sm', onclick: () => { const p = picked().filter(x => x.type === 'constituency'); if (p.length !== 1) return alert('Tick exactly one constituency first, then press + Ward'); add('ward', p[0].id, 'ward'); } }, '+ Ward'), h('button', { class: 'btn sm', onclick: () => { const p = picked().filter(x => x.type === 'ward'); if (p.length !== 1) return alert('Tick exactly one ward first, then press + Station'); add('station', p[0].id, 'polling station'); } }, '+ Station'), h('button', { class: 'btn red sm', onclick: async () => { const it = picked(); if (!it.length) return alert('Tick at least one item first'); if (!confirm(`Remove ${it.length} selected item(s)? Their opinions, results and agent codes are deleted too. This cannot be undone.`)) return; const r = await A('/api/admin/geo/delete-many', { method: 'POST', body: { items: it } }); alert(`Removed. ${r.opinions_deleted} opinion(s) deleted with them.`); adminHome('geo'); } }, 'Remove selected'),
+        h('button', { class: 'btn ghost sm', onclick: () => { document.querySelectorAll('.gsel').forEach(x => { x.checked = false; }); upd(); } }, 'Clear ticks')),
+      geo.constituencies.map(k => h('details', { class: 'card gk' }, h('summary', null, chk('constituency', k.id), ' ', h('b', null, k.name), ` · ${k.wards.length} wards`),
+        k.wards.map(w => { const sts = w.stations.map(x => h('label', { class: 'stc' }, chk('station', x.id), ' ', x.name));
+          return h('details', { class: 'inner' }, h('summary', null, chk('ward', w.id), ' ', h('b', null, w.name), ` · ${w.stations.length} stations`),
+            h('div', { class: 'stbar' }, h('label', { class: 'stc' }, h('input', { type: 'checkbox', onchange: e => { sts.forEach(l => { l.querySelector('input').checked = e.target.checked; }); upd(); } }), ' Tick all stations here')),
+            h('div', { class: 'stgrid' }, sts)); }))));
   } else if (tab === 'account') {
     const nm = h('input', { value: me.name }), cur = h('input', { type: 'password', placeholder: 'Current password' }), np = h('input', { type: 'password', placeholder: 'New password (at least 8 characters)' }), np2 = h('input', { type: 'password', placeholder: 'Repeat new password' }), m2 = h('div');
     body = h('div', { class: 'card frm' }, h('h2', null, 'My account'), h('label', null, 'Display name'), nm, h('label', null, 'Change password (leave blank to keep the current one)'), cur, np, np2, h('p'),
@@ -560,14 +619,21 @@ async function adminHome(tab) {
         h('tbody', null, rs.map(r => h('tr', null, h('td', null, r.created_at), h('td', null, r.kind), h('td', null, r.place), h('td', null, r.details)))))) : h('div', { class: 'card' }, 'No reports yet.'));
   } else {
     const ta = h('textarea', { rows: 9, placeholder: 'One station per line:\nKiharu | Mbiri | Kithambo Primary School\nKandara | Muruka | Muruka Market' });
+    const tpl = 'data:text/csv;charset=utf-8,' + encodeURIComponent('constituency,ward,station\nKiharu,Mbiri,Kithambo Primary School\nKandara,Muruka,Muruka Market\n');
+    const ff = h('input', { type: 'file', accept: '.csv,.txt,text/csv,text/plain' });
+    ff.addEventListener('change', async () => { if (!ff.files[0]) return; const lines = (await ff.files[0].text()).split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      const out = lines.filter(l => !/^"?constituency"?\s*[,|\t]/i.test(l)).map(l => { if (l.includes('|')) return l; const m = l.match(/^"?([^",\t]+)"?\s*[,\t]\s*"?([^",\t]+)"?\s*[,\t]\s*"?(.+?)"?$/); return m ? `${m[1].trim()} | ${m[2].trim()} | ${m[3].trim()}` : l; });
+      ta.value = out.join('\n'); say(`Loaded ${out.length} line(s) from the file. Check them, then press Import.`); });
     body = h('div', null,
-      h('div', { class: 'card' }, h('h3', null, 'Import polling stations'), h('p', null, 'The built-in stations are SAMPLES so you can test. Paste the real IEBC polling stations here (one per line: Constituency | Ward | Station). Existing ones are skipped; missing wards are created.'), ta,
+      h('div', { class: 'card' }, h('h3', null, 'Import polling stations'), h('p', null, 'The built-in stations are SAMPLES so you can test. Paste the real IEBC polling stations here (one per line: Constituency | Ward | Station). Existing ones are skipped; missing wards are created.'),
+        h('p', null, h('a', { href: tpl, download: 'polling-stations-template.csv' }, '⬇ Download the template'), '  ·  or choose a CSV file to load: ', ff), ta,
         h('button', { class: 'btn', style: 'margin-top:10px', onclick: async () => { try { const r = await A('/api/admin/stations/import', { method: 'POST', body: { text: ta.value } }); say(`Added ${r.added}, skipped ${r.skipped} duplicates.` + (r.errors.length ? ' Problems: ' + r.errors.join(' · ') : ''), r.errors.length && !r.added); if (r.added) setTimeout(() => adminHome('stations'), 1200); } catch (e) { say(e.message, 1); } } }, 'Import')),
       h('div', { class: 'sec' }, h('h2', null, 'Current stations')),
       g.constituencies.map(k => h('details', { class: 'card', style: 'margin-bottom:8px' }, h('summary', null, h('b', null, k.name), ` — ${k.wards.length} wards, ${k.wards.reduce((a, w) => a + w.stations.length, 0)} stations`),
         k.wards.map(w => h('p', null, h('b', null, w.name + ': '), w.stations.map(s => s.name).join(' · '))))));
   }
   mount(h('h1', { style: 'font-size:2rem' }, 'Admin'), tabs, msg, body);
+  requestAnimationFrame(() => { const t = document.querySelector('.tabs'); if (t) t.scrollTop = keep; });
 }
 
 
@@ -624,7 +690,8 @@ const face = (c, cls = '') => c.photo ? h('img', { class: 'face ' + cls, src: c.
 let CANDS = null;
 const cands = async () => CANDS || (CANDS = await api('/api/candidates'));
 async function slider() {
-  const list = (await cands()).filter(c => c.featured);
+  const PR = { governor: 1, senator: 2, woman_rep: 3, mp: 4, mca: 5 };
+  const list = (await cands()).filter(c => c.featured).sort((a, b) => (PR[a.position] || 9) - (PR[b.position] || 9) || a.name.localeCompare(b.name));
   if (!list.length) return h('div');
   const cards = list.map(c => h('a', { class: 'sq', href: '#/candidates?id=' + c.id }, c.photo ? h('img', { class: 'cover', src: c.photo, alt: c.name }) : h('div', { class: 'cover ini' }, initials(c.name)), h('div', { class: 'tag' }, h('b', null, c.name), h('small', null, `${c.label} · ${c.area}`), partyTag(c))));
   const stage = h('div', { class: 'stage' }, cards); let i = 0; const n = list.length;
@@ -638,7 +705,7 @@ async function pageCandidates(q) {
   if (id) { const c = all.find(x => x.id === id); if (c) return mount(h('a', { href: '#/candidates' }, '← All candidates'),
     h('div', { class: 'card prof' }, face(c, 'big'), h('div', null, h('h1', null, c.name), h('p', { class: 'muted' }, `${c.label} · ${c.area}`), partyTag(c),
       h('h3', null, 'About'), h('p', null, c.bio || 'No biography yet.'), h('h3', null, 'Manifesto'),
-      h('p', null, c.manifesto || 'Manifesto not yet submitted. Candidates can add theirs from the candidate profile page.')))); }
+      h('p', null, c.manifesto || 'Manifesto not yet submitted.')))); }
   const sel = h('select', null, h('option', { value: '' }, 'All positions'), ['governor', 'senator', 'woman_rep', 'mp', 'mca'].map(p => h('option', { value: p }, p.replace('_', ' '))));
   const grid = h('div');
   const ORDER = [['governor', 'Governor'], ['senator', 'Senator'], ['woman_rep', 'Woman Rep'], ['mp', 'Members of Parliament'], ['mca', 'MCAs']];
@@ -650,21 +717,20 @@ async function pageCandidates(q) {
 function profileForm(c, send) {
   const bio = h('textarea', { rows: 3, maxlength: 600 }, c.bio || ''), man = h('textarea', { rows: 7, maxlength: 4000 }, c.manifesto || ''), file = h('input', { type: 'file', accept: 'image/*' });
   let photo = c.photo || ''; const pv = h('div', null, face({ name: c.name, photo }, 'p300'));
-  file.addEventListener('change', () => { const f = file.files[0]; if (!f) return; const im = new Image(); im.onload = () => { const k = document.createElement('canvas'); k.width = k.height = 300;
-    const x = k.getContext('2d'), m = Math.min(im.width, im.height); x.drawImage(im, (im.width - m) / 2, (im.height - m) / 2, m, m, 0, 0, 300, 300); photo = k.toDataURL('image/jpeg', .88); pv.replaceChildren(face({ name: c.name, photo }, 'p300')); }; im.src = URL.createObjectURL(f); });
+  file.addEventListener('change', () => { const f = file.files[0]; if (f) photoEditor(f, d => { photo = d; pv.replaceChildren(face({ name: c.name, photo: d })); }); });
   const nm = h('input', { value: c.name }), pty = h('input', { value: c.party || '', maxlength: 60 }), lf = h('input', { type: 'file', accept: 'image/*' });
   let logo = c.party_logo || ''; const lv = h('div', null, logo ? h('img', { src: logo, style: 'height:44px' }) : null);
   lf.addEventListener('change', () => { const f = lf.files[0]; if (!f) return; const im = new Image(); im.onload = () => { const k = document.createElement('canvas'), r = Math.min(1, 160 / Math.max(im.width, im.height)); k.width = im.width * r; k.height = im.height * r;
     k.getContext('2d').drawImage(im, 0, 0, k.width, k.height); logo = k.toDataURL('image/png'); lv.replaceChildren(h('img', { src: logo, style: 'height:44px' })); }; im.src = URL.createObjectURL(f); });
   const msg = h('div');
-  return h('div', { class: 'card frm' }, h('h3', null, c.name), h('label', null, 'Name'), nm, h('label', null, 'Party'), pty, h('label', null, 'Candidate photo (a picture of the person)'), pv, file, h('label', null, 'Party logo'), lv, lf,  h('label', null, 'Short biography'), bio, h('label', null, 'Manifesto'), man,
+  return h('div', { class: 'card frm' }, h('h3', null, c.name), h('label', null, 'Name'), nm, h('label', null, 'Party'), pty, h('label', null, 'Candidate photo (a picture of the person)'), pv, h('button', { class: 'btn ghost sm', type: 'button', onclick: () => photo ? photoEditor(photo, d => { photo = d; pv.replaceChildren(face({ name: c.name, photo: d })); }) : alert('Choose a photo first') }, '✎ Adjust photo'), file, h('label', null, 'Party logo'), lv, lf,  h('label', null, 'Short biography'), bio, h('label', null, 'Manifesto'), man,
     h('p'), h('button', { class: 'btn', onclick: async () => { try { await send({ name: nm.value, party: pty.value, party_logo: logo, bio: bio.value, manifesto: man.value, photo }); CANDS = null; msg.replaceChildren(h('div', { class: 'ok' }, 'Saved')); } catch (e) { msg.replaceChildren(errBox(e)); } } }, 'Save profile'), msg);
 }
 async function pageProfile() {
   const tok = sessionStorage.getItem('ctoken');
   if (!tok) return mount(h('div', { class: 'card' }, h('h2', null, 'Candidate sign in needed'), h('p', null, 'Sign in with your access code first.'), h('a', { class: 'btn', href: '#/candidate' }, 'Candidate login')));
   const me = (await api('/api/candidate/me', { token: tok })).candidate; const mine = (await cands()).find(x => x.id === me.id) || me;
-  mount(h('a', { class: 'btn sm ghost', href: '#/candidate' }, '← Dashboard'), ' ', h('button', { class: 'btn sm red', onclick: () => { sessionStorage.removeItem('ctoken'); location.hash = '#/'; location.reload(); } }, 'Log out'), h('h1', null, 'My public profile'), profileForm(mine, b => api('/api/candidate/profile', { method: 'POST', token: tok, body: b })));
+  mount(candNav('#/profile'), h('h1', null, 'My public profile'), profileForm(mine, b => api('/api/candidate/profile', { method: 'POST', token: tok, body: b })));
 }
 
 const NEWS_ALL = 'https://www.bing.com/news/search?q=Murang%27a+election+2027';
@@ -688,16 +754,17 @@ function newsBox() {
   return h('div', null, h('div', { class: 'ngrid' }, stage, h('div', { class: 'nright' }, h('small', { class: 'nkick' }, 'From the newsroom'), h('h3', { class: 'nhead' }, 'Latest stories'), h('small', { class: 'nupd', id: 'nupd' }, ''), list)),
     h('p', null, h('a', { class: 'btn ghost sm', href: NEWS_ALL, target: '_blank', rel: 'noopener' }, 'View more news →')));
 }
-const AGE_COL = ['#0b5d46', '#2e9e6b', '#f2b134', '#e86f2d', '#b3261e', '#6b4fa3'];
-function person(col, d) { const e = document.createElement('span'); e.className = 'pp'; e.style.animationDelay = d + 'ms';
+const AGECOL = ['#c62828', '#1f4fd8', '#e91e8c', '#1a237e', '#2e7d32', '#111111'];
+function person(col) { const e = document.createElement('span'); e.className = 'pp';
   e.innerHTML = `<svg viewBox="0 0 24 40"><circle cx="12" cy="7" r="6" fill="${col}"/><path d="M3 38V20a9 9 0 0 1 18 0v18z" fill="${col}"/></svg>`; return e; }
 function crowd(sum) {
-  const tot = sum.respondents, ages = [...sum.age].sort((a, b) => b.n - a.n), max = Math.max(1, ...ages.map(a => a.n));
-  const bars = h('div', { class: 'vbars' }, ages.map((a, k) => h('div', { class: 'vb' }, h('b', null, String(a.n)), h('div', { class: 'col', style: `height:${Math.max(4, a.n * 150 / max)}px;background:${AGE_COL[k % 6]}` }), h('small', null, a.key))));
-  const fig = h('div', { class: 'crowd' }); let d = 0;
-  if (!tot) for (let k = 0; k < 30; k++) fig.append(person('#cfd8d3', k * 30));
-  else ages.forEach((a, k) => { const n = a.n ? Math.max(1, Math.round(a.n / tot * 48)) : 0; for (let j = 0; j < n; j++) fig.append(person(AGE_COL[k % 6], (d++) * 35)); });
-  return h('div', { class: 'cw' }, bars, fig, h('p', { class: 'muted' }, tot ? `${tot} opinions · ${sum.wards_covered} of 35 wards covered` : 'No opinions yet. Be the first!'));
+  const tot = sum.respondents, ages = [...sum.age].sort((a, b) => b.n - a.n), live = tot > 0, max = Math.max(1, ...ages.map(a => a.n)), col = k => live ? AGECOL[k % 6] : '#cfd8d3';
+  const pyr = h('div', { class: 'pyr' });                 // leading group on top as a triangle (1,2,3), then rows of 4,5,6,7,8 for the next groups
+  ages.forEach((a, k) => (k === 0 ? [1, 2, 3] : [k + 3]).forEach(cnt => { const row = h('div', { class: 'prow' }); for (let j = 0; j < cnt; j++) row.append(person(col(k))); pyr.append(row); }));
+  const bars = h('div', { class: 'vbars' }, ages.map((a, k) => h('div', { class: 'vb' }, h('b', null, String(a.n)), h('div', { class: 'col', style: `height:${Math.max(4, a.n * 150 / max)}px;background:${col(k)}` }), h('small', null, a.key))));
+  return h('div', null, h('div', { class: 'cw' }, bars, pyr),
+    h('div', { class: 'legend' }, ages.map((a, k) => h('span', { class: 'lg' }, h('i', { style: `background:${col(k)}` }), `${a.key}: ${a.n}`))),
+    h('p', { class: 'muted' }, live ? `Leading age group: ${ages[0].key} · ${tot} opinions · ${sum.wards_covered} of 35 wards covered` : 'No opinions yet. The figures turn colour as people take part.'));
 }
 const LEGAL = { org: 'CivicVoice', email: 'your-email@example.com', phone: '+254 7XX XXX XXX', place: 'Murang\'a, Kenya' };
 const sec = (t, ...p) => [h('h2', null, t), ...p.map(x => h('p', null, x))];
@@ -728,3 +795,69 @@ function raceGrid(all) {
 
 const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { threshold: .08 });
 new MutationObserver(() => document.querySelectorAll('#app .card:not(.rv),#app .race:not(.rv),#app .tile:not(.rv),#app .cc:not(.rv)').forEach(el => { el.classList.add('rv'); io.observe(el); })).observe(document.getElementById('app'), { childList: true, subtree: true });
+
+/* ------------------------------------------------ ELECTION DAY: agents, candidate results, admin tools */
+const POSN = [['governor', 'Governor'], ['senator', 'Senator'], ['woman_rep', 'Woman Rep'], ['mp', 'MP'], ['mca', 'MCA']];
+async function pageAgent() {
+  const tok = sessionStorage.getItem('agtoken');
+  if (!tok) { const code = h('input', { placeholder: 'Agent code', autocomplete: 'off' }), msg = h('div');
+    const go = async () => { try { const r = await api('/api/agent/login', { method: 'POST', body: { code: code.value } }); sessionStorage.setItem('agtoken', r.token); pageAgent(); } catch (e) { msg.replaceChildren(errBox(e)); } };
+    return mount(h('div', { class: 'card frm', style: 'max-width:440px;margin:30px auto' }, h('h2', null, 'Polling agent login'), h('p', { class: 'muted' }, 'Enter the code the admin gave you for your polling station.'), code,
+      h('p'), h('button', { class: 'btn', onclick: go }, 'Sign in'), msg, h('p', null, h('a', { href: '#/' }, '← Back to home')))); }
+  let me; try { me = await api('/api/agent/me', { token: tok }); } catch (e) { sessionStorage.removeItem('agtoken'); return pageAgent(); }
+  let pos = 'governor', note = null;
+  const draw = () => { const p = me.positions.find(x => x.key === pos), inp = {}, reg = h('input', { type: 'number', inputmode: 'numeric', min: 0, value: p.registered || '' }), sp = h('input', { type: 'number', inputmode: 'numeric', min: 0, value: p.spoilt == null ? '' : p.spoilt });
+    const sum = h('b', null, '0'), upd = () => { sum.textContent = String(Object.values(inp).reduce((t, i) => t + (+i.value || 0), 0)); };
+    const rows = p.candidates.map(c => { const i = h('input', { type: 'number', inputmode: 'numeric', min: 0, value: c.votes == null ? '' : c.votes, oninput: upd }); inp[c.id] = i; return h('div', { class: 'arow' }, h('div', null, h('b', null, c.name), h('small', null, c.party || 'Independent')), i); });
+    mount(h('div', { class: 'sec' }, h('h1', null, 'Polling agent'), h('button', { class: 'btn red sm', onclick: () => { sessionStorage.removeItem('agtoken'); pageAgent(); } }, 'Log out')),
+      h('div', { class: 'card' }, h('small', { class: 'muted' }, 'Your polling station'), h('div', { class: 'agrid' }, [['Constituency', me.constituency], ['Ward', me.ward], ['Polling station', me.station]].map(([l, v]) => h('label', null, l, h('select', { disabled: true }, h('option', null, v)))))),
+      h('div', { class: 'chips' }, POSN.map(([k, l]) => h('button', { class: 'chip' + (pos === k ? ' on' : ''), onclick: () => { pos = k; note = null; draw(); } }, l))),
+      h('div', { class: 'card frm' }, h('h2', null, p.label + ' results'), p.status ? h('div', { class: p.status === 'verified' ? 'ok' : 'notice' }, p.status === 'verified' ? '✓ Verified by the admin (locked)' : 'Submitted, waiting for the admin to verify. You can still correct it.') : null,
+        p.candidates.length ? [h('label', null, 'Registered voters at your station (optional)'), reg, ...rows, h('label', null, 'Spoilt / rejected ballots'), sp, h('p', null, 'Total valid votes entered: ', sum),
+          h('button', { class: 'btn', disabled: p.status === 'verified', onclick: async () => { try { await api('/api/agent/submit', { method: 'POST', token: tok, body: { position: pos, registered: reg.value, spoilt: sp.value, votes: Object.fromEntries(Object.entries(inp).map(([k, i]) => [k, i.value || 0])) } });
+              me = await api('/api/agent/me', { token: tok }); note = h('div', { class: 'ok' }, 'Done ✓ Results sent.'); draw(); } catch (e) { alert(e.message); } } }, 'Submit ' + p.label + ' results'), note] : h('p', { class: 'muted' }, 'No candidates are listed for this position at your station.')));
+    upd(); };
+  draw();
+}
+async function pageMyResults() {
+  const tok = sessionStorage.getItem('ctoken');
+  if (!tok) return mount(h('div', { class: 'card' }, h('h2', null, 'Candidate sign in needed'), h('a', { class: 'btn', href: '#/candidate' }, 'Candidate login')));
+  const e = await api('/api/candidate/election', { token: tok }), pct = e.stations ? Math.round(e.reporting * 100 / e.stations) : 0;
+  mount(candNav('#/myresults'), h('h1', null, 'Election results'), h('p', { class: 'muted' }, `${e.label} race · updates automatically as polling agents submit results`),
+    h('div', { class: 'card' }, h('b', null, `${e.reporting} of ${e.stations} polling stations reporting (${pct}%)`), h('div', { class: 'meter' }, h('i', { style: `width:${pct}%` }))),
+    h('div', { class: 'card' }, h('h2', null, 'Race standing'), e.candidates.map((c, k) => h('div', { class: 'rrow' + (c.id === e.me ? ' me' : '') }, h('b', null, `${k + 1}. ${c.name}`), h('small', null, c.party || ''), h('span', { class: 'bar' }, h('i', { style: `width:${c.pct}%` })), h('b', null, `${fmt(c.votes)} · ${c.pct.toFixed(1)}%`)))),
+    e.by_ward.length ? h('div', { class: 'card' }, h('h2', null, 'By ward'), h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['Ward', 'Your votes', 'All votes', 'Your share'].map(x => h('th', null, x)))),
+      h('tbody', null, e.by_ward.map(w => h('tr', null, h('td', null, w.ward), h('td', null, fmt(w.mine)), h('td', null, fmt(w.total)), h('td', null, (w.total ? w.mine * 100 / w.total : 0).toFixed(1) + '%'))))))) : h('div', { class: 'card muted' }, 'No results have been submitted yet.'),
+    e.by_station.length ? h('details', { class: 'card' }, h('summary', null, h('b', null, 'By polling station')), h('div', { class: 'tw' }, h('table', null, h('thead', null, h('tr', null, ['Station', 'Ward', 'Your votes', 'All votes'].map(x => h('th', null, x)))),
+      h('tbody', null, e.by_station.map(w => h('tr', null, h('td', null, w.station), h('td', null, w.ward), h('td', null, fmt(w.mine)), h('td', null, fmt(w.total)))))))) : null);
+}
+let lastPulse = null;
+const liveCheck = () => { if (/INPUT|TEXTAREA|SELECT/.test((document.activeElement || {}).tagName || '')) return; const hsh = location.hash || '#/';
+  if (/^(#\/?|#\/home|#\/candidate|#\/myresults)$/.test(hsh)) route(); else if (/^#\/admin/.test(hsh) && ['overview', 'election', 'reports', 'opinions'].includes(window.ADMTAB)) adminHome(window.ADMTAB); };
+setInterval(async () => { if (document.hidden) return; try { const p = await api('/api/pulse'); if (lastPulse !== null && p.v !== lastPulse) liveCheck(); lastPulse = p.v; } catch (e) {} }, 5000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) liveCheck(); });
+
+/* ------------------------------------------------ photo adjuster + candidate side panel */
+function photoEditor(src, done) {
+  const im = new Image(); im.crossOrigin = 'anonymous';
+  im.onload = () => {
+    const S = 300, cv = h('canvas', { width: S, height: S, class: 'pcv' }), ctx = cv.getContext('2d'), cover = Math.max(S / im.width, S / im.height), contain = Math.min(S / im.width, S / im.height);
+    let sc = cover, ox = (S - im.width * sc) / 2, oy = 0, drag = null;
+    const draw = () => { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, S, S); ctx.drawImage(im, ox, oy, im.width * sc, im.height * sc); };
+    const zoom = h('input', { type: 'range', min: 0, max: 100, value: 100 * Math.log(sc / contain) / Math.log(cover * 3 / contain || 1) || 0, oninput: e => { const cx = S / 2, px = (cx - ox) / sc, py = (cx - oy) / sc; sc = contain * Math.pow(cover * 3 / contain, e.target.value / 100); ox = cx - px * sc; oy = cx - py * sc; draw(); } });
+    cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; cv.setPointerCapture(e.pointerId); });
+    cv.addEventListener('pointermove', e => { if (!drag) return; const k = S / cv.getBoundingClientRect().width; ox += (e.clientX - drag[0]) * k; oy += (e.clientY - drag[1]) * k; drag = [e.clientX, e.clientY]; draw(); });
+    cv.addEventListener('pointerup', () => { drag = null; });
+    const close = () => m.remove();
+    const m = h('div', { class: 'pmodal' }, h('div', { class: 'pbox' }, h('h3', null, 'Adjust the photo'), h('p', { class: 'muted' }, 'Drag the picture to move it. Use the slider to zoom. Keep the face inside the frame.'), cv,
+      h('label', null, 'Zoom'), zoom, h('div', { class: 'prow2' },
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: () => { sc = contain; ox = (S - im.width * sc) / 2; oy = (S - im.height * sc) / 2; zoom.value = 0; draw(); } }, 'Fit whole picture'),
+        h('button', { class: 'btn ghost sm', type: 'button', onclick: close }, 'Cancel'), h('button', { class: 'btn sm', type: 'button', onclick: () => { done(cv.toDataURL('image/jpeg', .9)); close(); } }, 'Use this photo'))));
+    document.body.append(m); draw();
+  };
+  im.onerror = () => alert('Could not open that picture'); im.src = typeof src === 'string' ? src : URL.createObjectURL(src);
+}
+function candNav(active) {
+  return h('nav', { class: 'cnav' }, [['#/candidate', '🏠 Overview'], ['#/myresults', '🗳️ Election results'], ['#/profile', '👤 My profile']].map(([hr, l]) => h('a', { href: hr, class: hr === active ? 'on' : '' }, l)),
+    h('button', { onclick: () => print() }, '🖨️ Print'), h('button', { class: 'out', onclick: () => { sessionStorage.removeItem('ctoken'); location.hash = '#/candidate'; location.reload(); } }, '⎋ Log out'));
+}

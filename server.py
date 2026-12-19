@@ -114,6 +114,9 @@ def init_db():
     with closing(get_db()) as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(SCHEMA)
+        c.executescript("CREATE TABLE IF NOT EXISTS agents(id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL, name TEXT DEFAULT '', code TEXT UNIQUE NOT NULL, created_at TEXT);"
+                        "CREATE TABLE IF NOT EXISTS tallies(station_id INTEGER, position TEXT, candidate_id INTEGER, votes INTEGER DEFAULT 0, updated_at TEXT, PRIMARY KEY(station_id, candidate_id));"
+                        "CREATE TABLE IF NOT EXISTS returns(station_id INTEGER, position TEXT, registered INTEGER, spoilt INTEGER, agent_id INTEGER, status TEXT DEFAULT 'pending', updated_at TEXT, PRIMARY KEY(station_id, position));")
         c.executescript("CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT);"
                         "CREATE TABLE IF NOT EXISTS questions(id INTEGER PRIMARY KEY, text TEXT, options TEXT, multi INTEGER DEFAULT 0);"
                         "CREATE TABLE IF NOT EXISTS answers(id INTEGER PRIMARY KEY, respondent_id INTEGER, question_id INTEGER, answer TEXT);")
@@ -217,6 +220,154 @@ def admin_ok(c, pw):
     return secrets.compare_digest(pw, ADMIN_PASSWORD)
 
 
+CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I/L mix-ups
+
+
+def make_code(c):
+    """Codes like AG-7KQ2X: easy to read out, and Excel can never turn them into a number (like 12E45)."""
+    while True:
+        code = "AG-" + "".join(secrets.choice(CODE_CHARS) for _ in range(5))
+        if not c.execute("SELECT 1 FROM agents WHERE code=?", (code,)).fetchone():
+            return code
+
+
+def station_ctx(c, sid):
+    return c.execute("SELECT s.id sid, s.name station, w.id wid, w.name ward, k.id kid, k.name cons FROM stations s JOIN wards w ON w.id=s.ward_id "
+                     "JOIN constituencies k ON k.id=w.constituency_id WHERE s.id=?", (sid,)).fetchone()
+
+
+def race_candidates(c, pos, kid=None, wid=None):
+    if pos == "mp":
+        return c.execute("SELECT id,name,party FROM candidates WHERE is_demo=0 AND position='mp' AND constituency_id=? ORDER BY name COLLATE NOCASE", (kid,)).fetchall()
+    if pos == "mca":
+        return c.execute("SELECT id,name,party FROM candidates WHERE is_demo=0 AND position='mca' AND ward_id=? ORDER BY name COLLATE NOCASE", (wid,)).fetchall()
+    return c.execute("SELECT id,name,party FROM candidates WHERE is_demo=0 AND position=? ORDER BY name COLLATE NOCASE", (pos,)).fetchall()
+
+
+def agent_me(c, aid):
+    ag = c.execute("SELECT * FROM agents WHERE id=?", (aid,)).fetchone()
+    if not ag:
+        raise ApiError(401, "Please sign in")
+    x = station_ctx(c, ag["station_id"])
+    out = []
+    for pos in POSITIONS:
+        cs = race_candidates(c, pos, x["kid"], x["wid"])
+        tv = {r["candidate_id"]: r["votes"] for r in c.execute("SELECT candidate_id, votes FROM tallies WHERE station_id=? AND position=?", (x["sid"], pos))}
+        rt = c.execute("SELECT registered, spoilt, status FROM returns WHERE station_id=? AND position=?", (x["sid"], pos)).fetchone()
+        out.append({"key": pos, "label": POS_LABEL[pos], "registered": rt["registered"] if rt else None, "spoilt": rt["spoilt"] if rt else None,
+                    "status": rt["status"] if rt else "", "candidates": [{"id": r["id"], "name": r["name"], "party": r["party"], "votes": tv.get(r["id"])} for r in cs]})
+    return {"agent": ag["name"], "constituency": x["cons"], "ward": x["ward"], "station": x["station"], "positions": out}
+
+
+def agent_submit(c, aid, b):
+    ag = c.execute("SELECT * FROM agents WHERE id=?", (aid,)).fetchone()
+    pos = b.get("position")
+    if not ag or pos not in POS_LABEL:
+        raise ApiError(400, "Bad request")
+    x = station_ctx(c, ag["station_id"])
+    ids = {r["id"] for r in race_candidates(c, pos, x["kid"], x["wid"])}
+    if not ids:
+        raise ApiError(400, "No candidates are listed for this position at your station")
+    rt = c.execute("SELECT status FROM returns WHERE station_id=? AND position=?", (x["sid"], pos)).fetchone()
+    if rt and rt["status"] == "verified":
+        raise ApiError(400, "This result was already verified by the admin. Ask the admin to reopen it.")
+    def num(v):
+        try:
+            n = int(v)
+        except (TypeError, ValueError):
+            raise ApiError(400, "Votes must be whole numbers")
+        if n < 0 or n > 100000:
+            raise ApiError(400, "Votes must be between 0 and 100000")
+        return n
+    votes = {int(k): num(v) for k, v in (b.get("votes") or {}).items() if int(k) in ids}
+    reg, sp = num(b.get("registered") or 0), num(b.get("spoilt") or 0)
+    if reg and sum(votes.values()) + sp > reg:
+        raise ApiError(400, "Votes plus spoilt ballots are more than the registered voters. Please check the numbers.")
+    t = now_str()
+    for cid in ids:
+        c.execute("INSERT OR REPLACE INTO tallies(station_id,position,candidate_id,votes,updated_at) VALUES(?,?,?,?,?)", (x["sid"], pos, cid, votes.get(cid, 0), t))
+    c.execute("INSERT OR REPLACE INTO returns(station_id,position,registered,spoilt,agent_id,status,updated_at) VALUES(?,?,?,?,?,'pending',?)", (x["sid"], pos, reg, sp, aid, t))
+    c.commit()
+    return {"ok": True}
+
+
+def admin_election(c, pos):
+    tot = c.execute("SELECT cd.id, cd.name, cd.party, IFNULL(SUM(t.votes),0) v FROM candidates cd LEFT JOIN tallies t ON t.candidate_id=cd.id "
+                    "WHERE cd.position=? AND cd.is_demo=0 GROUP BY cd.id ORDER BY v DESC, cd.name", (pos,)).fetchall()
+    allv = sum(r["v"] for r in tot) or 0
+    rep_ = c.execute("SELECT COUNT(*) n FROM returns WHERE position=?", (pos,)).fetchone()["n"]
+    ver = c.execute("SELECT COUNT(*) n FROM returns WHERE position=? AND status='verified'", (pos,)).fetchone()["n"]
+    nst = c.execute("SELECT COUNT(*) n FROM stations").fetchone()["n"]
+    rets = c.execute("SELECT r.station_id, r.position, r.registered, r.spoilt, r.status, r.updated_at, s.name station, w.name ward FROM returns r JOIN stations s ON s.id=r.station_id "
+                     "JOIN wards w ON w.id=s.ward_id WHERE r.position=? ORDER BY r.updated_at DESC LIMIT 300", (pos,)).fetchall()
+    return {"candidates": [{"id": r["id"], "name": r["name"], "party": r["party"], "votes": r["v"], "pct": (r["v"] * 100 / allv) if allv else 0} for r in tot],
+            "reporting": rep_, "verified": ver, "stations": nst, "returns": [dict(r) for r in rets]}
+
+
+def candidate_election(c, cid):
+    cd = c.execute("SELECT * FROM candidates WHERE id=?", (cid,)).fetchone()
+    pos = cd["position"]
+    if pos == "mp":
+        scope, arg = "w.constituency_id=?", (cd["constituency_id"],)
+    elif pos == "mca":
+        scope, arg = "w.id=?", (cd["ward_id"],)
+    else:
+        scope, arg = "1=1", ()
+    base = "FROM stations s JOIN wards w ON w.id=s.ward_id WHERE " + scope
+    nst = c.execute("SELECT COUNT(*) n " + base, arg).fetchone()["n"]
+    rep_ = c.execute("SELECT COUNT(*) n FROM returns r JOIN stations s ON s.id=r.station_id JOIN wards w ON w.id=s.ward_id WHERE r.position=? AND " + scope, (pos,) + arg).fetchone()["n"]
+    ids = [r["id"] for r in race_candidates(c, pos, cd["constituency_id"], cd["ward_id"])]
+    ph = ",".join("?" * len(ids)) or "0"
+    tot = c.execute(f"SELECT cd.id, cd.name, cd.party, IFNULL(SUM(t.votes),0) v FROM candidates cd LEFT JOIN tallies t ON t.candidate_id=cd.id WHERE cd.id IN ({ph}) GROUP BY cd.id ORDER BY v DESC, cd.name", ids).fetchall()
+    allv = sum(r["v"] for r in tot)
+    bw = c.execute(f"SELECT w.name ward, SUM(CASE WHEN t.candidate_id=? THEN t.votes ELSE 0 END) mine, SUM(t.votes) total FROM tallies t JOIN stations s ON s.id=t.station_id "
+                   f"JOIN wards w ON w.id=s.ward_id WHERE t.candidate_id IN ({ph}) GROUP BY w.id ORDER BY w.name", [cid] + ids).fetchall()
+    bs = c.execute(f"SELECT s.name station, w.name ward, SUM(CASE WHEN t.candidate_id=? THEN t.votes ELSE 0 END) mine, SUM(t.votes) total FROM tallies t JOIN stations s ON s.id=t.station_id "
+                   f"JOIN wards w ON w.id=s.ward_id WHERE t.candidate_id IN ({ph}) GROUP BY s.id ORDER BY w.name, s.name LIMIT 400", [cid] + ids).fetchall()
+    return {"me": cid, "name": cd["name"], "label": POS_LABEL[pos], "stations": nst, "reporting": rep_,
+            "candidates": [{"id": r["id"], "name": r["name"], "party": r["party"], "votes": r["v"], "pct": (r["v"] * 100 / allv) if allv else 0} for r in tot],
+            "by_ward": [dict(r) for r in bw], "by_station": [dict(r) for r in bs]}
+
+
+def delete_station(c, sid):
+    rids = [r["id"] for r in c.execute("SELECT id FROM respondents WHERE station_id=?", (sid,))]
+    for rid in rids:
+        c.execute("DELETE FROM votes WHERE respondent_id=?", (rid,))
+        c.execute("DELETE FROM answers WHERE respondent_id=?", (rid,))
+    c.execute("DELETE FROM respondents WHERE station_id=?", (sid,))
+    for t in ("tallies", "returns", "agents"):
+        c.execute(f"DELETE FROM {t} WHERE station_id=?", (sid,))
+    c.execute("DELETE FROM stations WHERE id=?", (sid,))
+    return len(rids)
+
+
+def delete_ward(c, wid):
+    n = sum(delete_station(c, r["id"]) for r in c.execute("SELECT id FROM stations WHERE ward_id=?", (wid,)).fetchall())
+    c.execute("UPDATE candidates SET ward_id=NULL WHERE ward_id=?", (wid,))
+    c.execute("DELETE FROM wards WHERE id=?", (wid,))
+    return n
+
+
+def delete_cons(c, kid):
+    n = sum(delete_ward(c, r["id"]) for r in c.execute("SELECT id FROM wards WHERE constituency_id=?", (kid,)).fetchall())
+    c.execute("UPDATE candidates SET constituency_id=NULL WHERE constituency_id=?", (kid,))
+    c.execute("DELETE FROM constituencies WHERE id=?", (kid,))
+    return n
+
+
+def geo_tree(c):
+    ks = [dict(r, wards=[]) for r in c.execute("SELECT id,name FROM constituencies ORDER BY name COLLATE NOCASE")]
+    km = {k["id"]: k for k in ks}
+    wm = {}
+    for r in c.execute("SELECT id,name,constituency_id FROM wards ORDER BY name COLLATE NOCASE"):
+        w = {"id": r["id"], "name": r["name"], "stations": []}
+        wm[r["id"]] = w
+        km[r["constituency_id"]]["wards"].append(w)
+    for r in c.execute("SELECT id,name,ward_id FROM stations ORDER BY name COLLATE NOCASE"):
+        wm[r["ward_id"]]["stations"].append({"id": r["id"], "name": r["name"]})
+    return {"constituencies": ks}
+
+
 def refresh_news_with(c):
     """Headlines about the candidates, taken from Kenyan news sites' own feeds (these carry pictures). Cached 15 minutes."""
     import re as _re
@@ -314,7 +465,11 @@ def news_loop():
 
 
 def get_news(c):
-    """Never waits: returns whatever is already collected; a background thread keeps it fresh."""
+    """Never waits: returns what is collected; opening the site also starts a refresh in the background if it is stale."""
+    if time.time() - NEWS.get("try", 0) > 300:
+        NEWS["try"] = time.time()
+        import threading
+        threading.Thread(target=refresh_news, daemon=True).start()
     return NEWS["items"]
 
 
@@ -447,7 +602,7 @@ def tally(c, cmap, position, scope, sid):
 
 def children(c, cmap, position, scope, sid):
     if scope == "county":
-        kids = [(r["id"], r["name"]) for r in c.execute("SELECT id,name FROM constituencies ORDER BY name")]
+        kids = [(r["id"], r["name"]) for r in c.execute("SELECT id,name FROM constituencies ORDER BY name COLLATE NOCASE")]
         cs, gcol = "constituency", "constituency_id"
     elif scope == "constituency":
         kids = [(r["id"], r["name"]) for r in c.execute("SELECT id,name FROM wards WHERE constituency_id=? ORDER BY name", (sid,))]
@@ -505,7 +660,7 @@ def scope_where(scope, sid, alias="r"):
 # ---------------------------------------------------------------- public API functions
 def api_geo(c):
     out = []
-    for k in c.execute("SELECT id,name FROM constituencies ORDER BY name"):
+    for k in c.execute("SELECT id,name FROM constituencies ORDER BY name COLLATE NOCASE"):
         wards = []
         for w in c.execute("SELECT id,name FROM wards WHERE constituency_id=? ORDER BY name", (k["id"],)):
             sts = [{"id": s["id"], "name": s["name"]} for s in
@@ -695,7 +850,7 @@ def candidate_dashboard(c, cd):
     cons = []
     if scope == "county":
         cons = area_table(c, pos, scope, sid, "constituency_id",
-                          [dict(r) for r in c.execute("SELECT id,name FROM constituencies ORDER BY name")], cd["id"])
+                          [dict(r) for r in c.execute("SELECT id,name FROM constituencies ORDER BY name COLLATE NOCASE")], cd["id"])
     # demographics, trend, issues
     w, wp = scope_where(scope, sid)
 
@@ -1026,6 +1181,23 @@ class Handler(BaseHTTPRequestHandler):
                         raise ApiError(404, "Not found")
                     import base64
                     return self.send_bytes(200, base64.b64decode(d.split(",", 1)[1]), d[5:].split(";")[0], {"Cache-Control": "public, max-age=604800"})
+                if path == "/api/pulse":
+                    r = c.execute("SELECT (SELECT COUNT(*) FROM respondents) a, (SELECT COUNT(*) FROM tallies) b, (SELECT IFNULL(MAX(updated_at),'') FROM tallies) c, (SELECT COUNT(*) FROM reports) d, (SELECT COUNT(*) FROM candidates) e, (SELECT IFNULL(MAX(updated_at),'') FROM returns) f").fetchone()
+                    return self.jsend({"v": f"{r['a']}-{r['b']}-{r['c']}-{r['d']}-{r['e']}-{r['f']}"})
+                if path == "/api/agent/me":
+                    return self.jsend(agent_me(c, self.session("agent")["cid"]))
+                if path == "/api/candidate/election":
+                    return self.jsend(candidate_election(c, self.session("candidate")["cid"]))
+                if path == "/api/admin/election":
+                    self.session("admin")
+                    return self.jsend(admin_election(c, q.get("position") if q.get("position") in POS_LABEL else "governor"))
+                if path == "/api/admin/geo":
+                    self.session("admin")
+                    return self.jsend(geo_tree(c))
+                if path == "/api/admin/agents":
+                    self.session("admin")
+                    return self.jsend([dict(r) for r in c.execute("SELECT a.id, a.name, a.code, a.station_id, s.name station, w.name ward, k.name cons FROM agents a JOIN stations s ON s.id=a.station_id "
+                                                                  "JOIN wards w ON w.id=s.ward_id JOIN constituencies k ON k.id=w.constituency_id ORDER BY k.name, w.name, s.name")])
                 if path == "/api/geo":
                     return self.jsend(api_geo(c))
                 if path == "/api/ballot":
@@ -1243,6 +1415,95 @@ class Handler(BaseHTTPRequestHandler):
                         c.execute("INSERT OR REPLACE INTO settings(k,v) VALUES('admin_pass',?)", (_hash(str(body["new"])),))
                     c.commit()
                     return self.jsend({"ok": True})
+                if path == "/api/agent/login":
+                    code = str(body.get("code") or "").strip()
+                    a = c.execute("SELECT id FROM agents WHERE upper(code)=upper(?)", (code.replace(" ", ""),)).fetchone() if code else None
+                    if not a:
+                        self.fail_delay()
+                        raise ApiError(401, "Wrong agent code")
+                    return self.jsend({"token": new_session("agent", a["id"])})
+                if path == "/api/agent/submit":
+                    return self.jsend(agent_submit(c, self.session("agent")["cid"], body))
+                if path == "/api/admin/agents/create":
+                    self.session("admin")
+                    sid = int(body.get("station_id"))
+                    if not station_ctx(c, sid):
+                        raise ApiError(400, "Pick a polling station")
+                    code = str(body.get("code") or "").strip() or make_code(c)
+                    if len(code) < 4 or c.execute("SELECT 1 FROM agents WHERE code=?", (code,)).fetchone():
+                        raise ApiError(400, "Code must be 4+ characters and unused")
+                    c.execute("INSERT INTO agents(station_id,name,code,created_at) VALUES(?,?,?,?)", (sid, str(body.get("name") or "")[:60], code, now_str()))
+                    c.commit()
+                    return self.jsend({"ok": True, "code": code})
+                if path == "/api/admin/agents/bulk":
+                    self.session("admin")
+                    q2, a2 = "SELECT s.id FROM stations s JOIN wards w ON w.id=s.ward_id WHERE s.id NOT IN (SELECT station_id FROM agents)", []
+                    if body.get("ward_id"):
+                        q2 += " AND w.id=?"; a2.append(int(body["ward_id"]))
+                    elif body.get("constituency_id"):
+                        q2 += " AND w.constituency_id=?"; a2.append(int(body["constituency_id"]))
+                    n = 0
+                    for r in c.execute(q2, a2).fetchall():
+                        code = make_code(c)
+                        c.execute("INSERT INTO agents(station_id,name,code,created_at) VALUES(?,?,?,?)", (r["id"], "", code, now_str()))
+                        n += 1
+                    c.commit()
+                    return self.jsend({"ok": True, "created": n})
+                if path == "/api/admin/agents/delete-many":
+                    self.session("admin")
+                    if body.get("all"):
+                        cur = c.execute("DELETE FROM agents")
+                    else:
+                        ids = [int(x) for x in body.get("ids", [])]
+                        cur = c.executemany("DELETE FROM agents WHERE id=?", [(i,) for i in ids])
+                    c.commit()
+                    return self.jsend({"ok": True, "deleted": cur.rowcount})
+                if path == "/api/admin/agents/delete":
+                    self.session("admin")
+                    c.execute("DELETE FROM agents WHERE id=?", (int(body.get("id")),))
+                    c.commit()
+                    return self.jsend({"ok": True})
+                if path == "/api/admin/returns/status":
+                    self.session("admin")
+                    st = "verified" if body.get("status") == "verified" else "pending"
+                    c.execute("UPDATE returns SET status=? WHERE station_id=? AND position=?", (st, int(body["station_id"]), body.get("position")))
+                    c.commit()
+                    return self.jsend({"ok": True})
+                if path == "/api/admin/geo/add":
+                    self.session("admin")
+                    nm, t, pid = str(body.get("name") or "").strip()[:100], body.get("type"), body.get("parent_id")
+                    if not nm:
+                        raise ApiError(400, "Name required")
+                    try:
+                        if t == "constituency":
+                            c.execute("INSERT INTO constituencies(name) VALUES(?)", (nm,))
+                        elif t == "ward":
+                            c.execute("INSERT INTO wards(constituency_id,name) VALUES(?,?)", (int(pid), nm))
+                        elif t == "station":
+                            c.execute("INSERT INTO stations(ward_id,name) VALUES(?,?)", (int(pid), nm))
+                        else:
+                            raise ApiError(400, "Bad type")
+                    except sqlite3.IntegrityError:
+                        raise ApiError(400, "That name already exists here")
+                    c.commit()
+                    return self.jsend({"ok": True})
+                if path in ("/api/admin/geo/delete", "/api/admin/geo/delete-many"):
+                    self.session("admin")
+                    items = body.get("items") if path.endswith("many") else [{"type": body.get("type"), "id": body.get("id")}]
+                    fn, gone = {"station": delete_station, "ward": delete_ward, "constituency": delete_cons}, 0
+                    for it in items or []:
+                        if it.get("type") in fn:
+                            gone += fn[it["type"]](c, int(it["id"]))
+                    c.commit()
+                    return self.jsend({"ok": True, "opinions_deleted": gone})
+                if path == "/api/admin/candidates/logo":
+                    self.session("admin")
+                    lg = str(body.get("logo") or "")
+                    if not (lg.startswith("data:image/") and len(lg) < 150000):
+                        raise ApiError(400, "Logo must be a small image")
+                    cur = c.execute("UPDATE candidates SET party_logo=? WHERE lower(trim(party))=lower(trim(?))", (lg, str(body.get("party") or "")))
+                    c.commit()
+                    return self.jsend({"ok": True, "count": cur.rowcount})
                 if path == "/api/candidate/profile":
                     return self.jsend(save_profile(c, self.session("candidate")["cid"], body))
                 if path.startswith("/api/admin/profile/"):
@@ -1312,6 +1573,14 @@ def main():
     threading.Thread(target=news_loop, daemon=True).start()           # collects headlines in the background
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print(f"CivicVoice running on http://localhost:{PORT}")
+    try:                                           # show the address to type on a phone (same Wi-Fi)
+        import socket
+        _s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        _s.connect(("10.255.255.255", 1))
+        print(f"On your PHONE (same Wi-Fi) open:  http://{_s.getsockname()[0]}:{PORT}")
+        _s.close()
+    except Exception:
+        print("To find your phone address, run ipconfig and use the IPv4 Address with :%d" % PORT)
     if ADMIN_PASSWORD == "admin123":
         print("WARNING: using default admin password. Set ADMIN_PASSWORD before going live.")
     try:

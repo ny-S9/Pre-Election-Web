@@ -423,3 +423,45 @@ img,svg{max-width:100%}
   .nr2 img{width:88px;height:80px}
 }
 @media(max-width:420px){.tiles,.races{grid-template-columns:1fr}}
+
+/* ===== election day, pyramid chart, admin scrolling ===== */
+.pyr{display:flex;flex-direction:column;align-items:center;gap:3px;min-height:210px;justify-content:flex-end}
+.prow{display:flex;gap:3px;justify-content:center}
+.pp{width:20px;animation:none}.pp svg *{transition:fill .8s}
+.legend{display:flex;flex-wrap:wrap;gap:8px 16px;margin:10px 0}.lg{display:flex;align-items:center;gap:6px;font-size:.82rem}.lg i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.cw{align-items:end}
+.agrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:6px}.agrid label{font-weight:600;font-size:.85rem}.agrid select{width:100%}
+.arow{display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}.arow b,.arow small{display:block}.arow input{width:130px!important;font-size:1.2rem;text-align:right}
+.meter{height:12px;background:#e3efe8;border-radius:99px;overflow:hidden;margin-top:8px}.meter i{display:block;height:100%;background:#0b5d46;transition:width .8s}
+.rrow{display:grid;grid-template-columns:minmax(120px,1.2fr) 1fr 90px;gap:8px 12px;align-items:center;padding:8px 6px;border-radius:10px}.rrow.me{background:#e8f4ee}
+.rrow small{grid-column:1}.rrow .bar{grid-column:1/-1;grid-row:2;height:10px;background:#e3efe8;border-radius:99px;overflow:hidden}.rrow .bar i{display:block;height:100%;background:#0b5d46}.rrow>b:last-child{text-align:right;grid-row:1;grid-column:3}
+.stl{columns:2;padding-left:18px}.inner{margin:6px 0 6px 12px}
+/* admin: the tab list scrolls on its own and never drags the page */
+body.admin #app>.tabs{max-height:calc(100vh - 100px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
+@media(max-width:760px){.arow input{width:110px!important}.stl{columns:1}.rrow{grid-template-columns:1fr 80px}.rrow>b:last-child{grid-column:2}}
+
+/* ===== photo adjuster, faces, candidate side panel, stations list ===== */
+.face,.sq .cover{object-position:50% 16%}
+.pmodal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:grid;place-items:center;z-index:50;padding:14px}
+.pbox{background:#fff;border-radius:18px;padding:18px;width:min(360px,100%);max-height:94vh;overflow:auto}
+.pcv{width:300px;max-width:100%;aspect-ratio:1;border-radius:14px;border:2px dashed #0b5d46;touch-action:none;cursor:grab;display:block;margin:6px auto;background:#fff}
+.pbox input[type=range]{width:100%}.prow2{display:flex;gap:8px;justify-content:space-between;margin-top:12px;flex-wrap:wrap}
+body.cand #app{display:grid;grid-template-columns:210px 1fr;gap:20px;align-items:start}
+body.cand #app>*{grid-column:2}
+body.cand #app>.cnav{grid-column:1;grid-row:1/span 30;position:sticky;top:12px}
+.cnav{background:#0b5d46;border-radius:16px;padding:10px;display:flex;flex-direction:column;gap:4px}
+.cnav a,.cnav button{color:#fff;background:transparent;border:0;text-align:left;padding:11px 12px;border-radius:10px;font:inherit;font-weight:600;cursor:pointer;text-decoration:none}
+.cnav a.on{background:#fff;color:#0b5d46;box-shadow:inset 4px 0 0 #b3261e}.cnav a:hover,.cnav button:hover{background:rgba(255,255,255,.18)}.cnav a.on:hover{background:#fff}
+.cnav .out{margin-top:8px;border-top:1px solid rgba(255,255,255,.3);border-radius:0 0 10px 10px}
+body.cand .dark{background:#f1f7f3;border:1px solid var(--line);padding:16px!important}
+body.cand .dark,body.cand .dark *{color:#111!important}
+body.cand .dark div[style*="margin-left:auto"]{display:none}
+body.cand .face.hdr{width:96px;height:96px;aspect-ratio:auto;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.2)}
+body.cand .dark .leader{flex-direction:row;align-items:center;flex-wrap:nowrap;gap:16px}
+.psub{color:#333}.psub,.psub *{color:#333!important}
+@media(max-width:760px){body.cand #app{display:block}.cnav{flex-direction:row;overflow-x:auto;margin-bottom:12px;position:static!important}.cnav .out{margin:0;border:0}}
+.gtool{position:sticky;top:0;background:#fff;z-index:5;padding:8px 0;border-bottom:1px solid var(--line)}
+.stgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 14px;margin:6px 0 10px}
+.stc{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:8px;font-size:.92rem}.stc:hover{background:#f1f7f3}
+.stbar{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.gk>summary,.inner>summary{padding:6px 0}.gsel,.stc input{width:18px;height:18px}
